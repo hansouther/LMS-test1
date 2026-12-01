@@ -62,6 +62,12 @@ import RegisterProctor from "@/pages/RegisterProctor";
 import RegisterTutor from "@/pages/RegisterTutor";
 import TutorOnboarding from "@/pages/TutorOnboarding";
 import PendingVerification from "@/pages/PendingVerification";
+import ReadinessFlow from "@/pages/readiness/ReadinessFlow";
+import ReadinessResult from "@/pages/readiness/ReadinessResult";
+import StudentReadiness from "@/pages/readiness/StudentReadiness";
+import CoachReadiness from "@/pages/readiness/CoachReadiness";
+import TemplateBank from "@/pages/readiness/TemplateBank";
+import PackageEditor from "@/pages/readiness/PackageEditor";
 
 function AppRoutes() {
   const location = useLocation();
@@ -92,6 +98,7 @@ function AppRoutes() {
       {/* Student */}
       <Route element={<ProtectedRoute roles={["student"]} />}>
         <Route path="/student/exam/:id" element={<TryoutEngine />} />
+        <Route path="/student/readiness/:courseId/assess" element={<ReadinessFlow />} />
         <Route element={<DashboardLayout />}>
           <Route path="/student" element={<StudentDashboard />} />
           <Route path="/student/learning" element={<LearningRoom />} />
@@ -101,6 +108,8 @@ function AppRoutes() {
           <Route path="/student/results/:attemptId" element={<TryoutResult />} />
           <Route path="/student/schedule" element={<StudentSchedule />} />
           <Route path="/student/payments" element={<StudentPayments />} />
+          <Route path="/student/readiness" element={<StudentReadiness />} />
+          <Route path="/student/readiness/result/:attemptId" element={<ReadinessResult />} />
         </Route>
       </Route>
 
@@ -125,6 +134,9 @@ function AppRoutes() {
           <Route path="/admin/payments" element={<ManagePayments />} />
           <Route path="/admin/site-settings" element={<SiteSettings />} />
           <Route path="/admin/chat" element={<AdminChat />} />
+          <Route path="/admin/readiness" element={<CoachReadiness />} />
+          <Route path="/admin/readiness/templates" element={<TemplateBank />} />
+          <Route path="/admin/readiness/templates/:id" element={<PackageEditor />} />
         </Route>
       </Route>
 
@@ -136,6 +148,9 @@ function AppRoutes() {
           <Route path="/tutor/calendar" element={<TutorCalendar />} />
           <Route path="/tutor/classes" element={<ClassManagement />} />
           <Route path="/tutor/materials" element={<TutorMaterials />} />
+          <Route path="/tutor/readiness" element={<CoachReadiness />} />
+          <Route path="/tutor/readiness/templates" element={<TemplateBank />} />
+          <Route path="/tutor/readiness/templates/:id" element={<PackageEditor />} />
         </Route>
       </Route>
 

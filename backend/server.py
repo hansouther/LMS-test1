@@ -19,6 +19,8 @@ import routes_school_classes, routes_chat
 import access_codes
 import routes_class_chat
 import notifications
+import routes_readiness
+from readiness_seed import seed_readiness
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
@@ -65,6 +67,7 @@ app.include_router(routes_chat.router)
 app.include_router(access_codes.router)
 app.include_router(routes_class_chat.router)
 app.include_router(notifications.router)
+app.include_router(routes_readiness.router)
 
 @app.get("/api/")
 async def root():
@@ -93,6 +96,11 @@ async def startup():
     await seed(os.environ["ADMIN_EMAIL"], os.environ["ADMIN_PASSWORD"])
     await seed_content()
     await migrate_analysis()
+    from readiness_seed import dedupe_attempts
+    await dedupe_attempts()
+    await db.readiness_attempts.create_index([("course_id", 1), ("student_id", 1)], unique=True, name="uniq_course_student")
+    await db.readiness_configs.create_index("course_id", unique=True)
+    await seed_readiness()
     from routes_admin import backfill_question_bidang
     await backfill_question_bidang()
     await db.users.update_many({"status": {"$exists": False}}, {"$set": {"status": "approved"}})

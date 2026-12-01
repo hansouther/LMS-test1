@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { GraduationCap, ArrowRight, Loader2, ShieldCheck } from "lucide-react";
 import { GoogleLogin } from "@react-oauth/google";
@@ -20,11 +20,12 @@ export default function Login() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
+  const demoTo = useRef(null);
 
   useEffect(() => {
     if (user && user.role) {
       if (user.status && user.status !== "approved" && user.role !== "admin") navigate("/pending", { replace: true });
-      else navigate(roleHome(user.role), { replace: true });
+      else navigate(demoTo.current || roleHome(user.role), { replace: true });
     }
   }, [user, navigate]);
 
@@ -59,7 +60,15 @@ export default function Login() {
     }
   };
 
-  const fill = (d) => { setEmail(d.email); setPassword(d.pass); };
+  const demoLogin = async (d) => {
+    setEmail(d.email); setPassword(d.pass); setLoading(true); demoTo.current = d.to;
+    try {
+      const { data } = await api.post("/auth/login", { email: d.email, password: d.pass });
+      setUser(data);
+      toast.success(`Masuk sebagai ${data.name}`);
+      navigate(d.to || roleHome(data.role), { replace: true });
+    } catch (err) { toast.error(apiError(err)); } finally { setLoading(false); }
+  };
 
   return (
     <div className="min-h-screen grid lg:grid-cols-2">
@@ -117,7 +126,13 @@ export default function Login() {
             />
           </div>
 
-         
+          <div className="mt-8 rounded-2xl border border-dashed border-[#C7D2FE] bg-white/70 p-4" data-testid="demo-login-box">
+            <p className="text-xs font-semibold uppercase tracking-wider text-[#4F46E5]">Demo Pemetaan Kesiapan OSN</p>
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              <Button type="button" variant="outline" disabled={loading} onClick={() => demoLogin({ email: "siswa@lms.id", pass: "Siswa@12345", to: "/student/readiness" })} className="rounded-full border-[#4F46E5] text-[#4F46E5] hover:bg-[#EEF2FF]" data-testid="demo-login-student">Demo Siswa</Button>
+              <Button type="button" variant="outline" disabled={loading} onClick={() => demoLogin({ email: "tutor@lms.id", pass: "Tutor@12345", to: "/tutor/readiness" })} className="rounded-full border-[#059669] text-[#047857] hover:bg-[#ECFDF5]" data-testid="demo-login-coach">Demo Guru Pembina</Button>
+            </div>
+          </div>
         </div>
       </div>
     </div>

@@ -5,7 +5,7 @@ import { AtSign,
   Radio, Handshake, Users, GraduationCap, LogOut, Menu, X, ClipboardList,
   Gavel, CalendarCheck, School, BarChart3, MonitorPlay, Download, Library, Bell, UserCog, ClipboardCheck, Target, FileBarChart2, Wallet,
 } from "lucide-react";
-import { Settings2, MessageCircle } from "lucide-react";
+import { Settings2, MessageCircle, Brain, BookCopy } from "lucide-react";
 import StudentChatWidget from "@/components/chat/StudentChatWidget";
 import { SiteLogoIcon, SiteName } from "@/components/common/SiteBrand";
 import { useAuth, roleLabel } from "@/context/AuthContext";
@@ -25,6 +25,8 @@ const NAV = {
     { to: "/admin/classes", label: "Kelola Kelas", icon: Library },
     { to: "/admin/tryouts", label: "Bank Soal & Try Out", icon: FileText },
     { to: "/admin/analysis", label: "Analisis Nilai", icon: FileBarChart2 },
+    { to: "/admin/readiness", label: "Kesiapan OSN", icon: Brain, end: true },
+    { to: "/admin/readiness/templates", label: "Template Soal OSN", icon: BookCopy },
     { to: "/admin/payments", label: "Pembayaran", icon: Wallet },
     { to: "/admin/broadcasts", label: "Broadcast Proktor", icon: Radio },
     { to: "/admin/partnerships", label: "Kemitraan", icon: Handshake },
@@ -37,6 +39,7 @@ const NAV = {
     { to: "/student/learning", label: "Ruang Belajar", icon: Library },
     { to: "/student/tryouts", label: "CBT / Try Out", icon: ClipboardList },
     { to: "/student/courses", label: "Katalog Kursus", icon: BookOpen },
+    { to: "/student/readiness", label: "Kesiapan OSN", icon: Brain },
     { to: "/student/schedule", label: "Jadwal Saya", icon: CalendarCheck },
     { to: "/student/payments", label: "Riwayat Pembayaran", icon: Wallet },
   ],
@@ -46,6 +49,8 @@ const NAV = {
     { to: "/tutor/calendar", label: "Kalender Saya", icon: CalendarCheck },
     { to: "/tutor/classes", label: "Manajemen Kelas", icon: Users },
     { to: "/tutor/materials", label: "Materi Ajar", icon: Library },
+    { to: "/tutor/readiness", label: "Kesiapan OSN", icon: Brain, end: true },
+    { to: "/tutor/readiness/templates", label: "Template Soal OSN", icon: BookCopy },
   ],
   proctor: [
     { to: "/proctor", label: "Ringkasan", icon: LayoutDashboard, end: true },

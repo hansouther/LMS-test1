@@ -7,6 +7,7 @@ import { fileUrl, youtubeEmbed } from "@/lib/media";
 import { Loading, Empty } from "@/components/common/States";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
+import CourseReadinessBanner from "@/components/readiness/CourseReadinessBanner";
 
 export default function CourseLearn() {
   const { id } = useParams();
@@ -114,6 +115,8 @@ export default function CourseLearn() {
           </div>
         </div>
       </div>
+
+      <CourseReadinessBanner courseId={id} />
 
       <div className="grid lg:grid-cols-3 gap-6">
         {/* Video player + attachments */}
