@@ -15,12 +15,12 @@ export default function ExplanationEditor({ text, imageUrl, onChange }) {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
-    if (file.size > 5 * 1024 * 1024) return toast.error("Ukuran gambar maksimal 5 MB");
+    if (file.size > 10 * 1024 * 1024) return toast.error("Ukuran gambar maksimal 10 MB");
     const fd = new FormData();
     fd.append("file", file);
     setBusy(true);
     try {
-      const { data } = await api.post("/questions/upload-image", fd);
+      const { data } = await api.post("/questions/upload-image", fd, { params: { compress: localStorage.getItem("qimg_compress") !== "0" } });
       onChange({ explanation_image_url: data.url });
     } catch (err) { toast.error(apiError(err)); }
     finally { setBusy(false); }

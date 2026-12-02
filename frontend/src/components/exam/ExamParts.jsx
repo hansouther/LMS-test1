@@ -3,7 +3,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Checkbox } from "@/components/ui/checkbox";
-import MathText from "@/components/common/MathText";
+import { OptionContent } from "@/components/common/MathText";
 import { TfMultiAnswer } from "@/components/common/TfMulti";
 import { tfLabels } from "@/lib/tf";
 
@@ -61,7 +61,7 @@ export function AnswerArea({ q, val, setVal }) {
       {q.options.map((o, i) => (
         <label key={o.id} className={optCls(val[0] === o.id)} data-testid={`opt-${o.id}`}>
           <RadioGroupItem value={o.id} className="sr-only" /><Letter i={i} on={val[0] === o.id} />
-          <MathText text={o.text} className="min-w-0 break-words text-sm sm:text-base text-[#0A1128] pt-0.5" />
+          <OptionContent o={o} className="text-sm sm:text-base text-[#0A1128] pt-0.5" imgClass="max-h-40 sm:max-h-56" testid={`opt-image-${o.id}`} />
         </label>
       ))}
     </RadioGroup>
@@ -72,7 +72,7 @@ export function AnswerArea({ q, val, setVal }) {
       {q.options.map((o) => (
         <label key={o.id} className={optCls(val.includes(o.id))} data-testid={`opt-${o.id}`}>
           <Checkbox checked={val.includes(o.id)} onCheckedChange={() => toggle(o.id)} className="mt-1 h-5 w-5" />
-          <MathText text={o.text} className="min-w-0 break-words text-sm sm:text-base text-[#0A1128]" />
+          <OptionContent o={o} className="text-sm sm:text-base text-[#0A1128]" imgClass="max-h-40 sm:max-h-56" testid={`opt-image-${o.id}`} />
         </label>
       ))}
     </div>

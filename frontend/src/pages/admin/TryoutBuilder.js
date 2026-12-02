@@ -1,13 +1,14 @@
 import { useState, useRef } from "react";
 import { useParams, useNavigate } from "react-router-dom";
-import { Plus, Trash2, ArrowLeft, HelpCircle, CheckCircle2, X, Upload, FileDown, Tag, FileSpreadsheet, Gauge, ImagePlus, Sigma, Loader2, Library, BookMarked, BookOpenCheck } from "lucide-react";
+import { Plus, Trash2, ArrowLeft, HelpCircle, CheckCircle2, X, Upload, FileDown, Tag, FileSpreadsheet, FileArchive, Gauge, ImagePlus, Sigma, Loader2, Library, BookMarked, BookOpenCheck, Pencil } from "lucide-react";
 import useFetch from "@/hooks/useFetch";
 import api, { apiError } from "@/lib/api";
 import { Loading, Empty } from "@/components/common/States";
 import ConfirmButton from "@/components/common/ConfirmButton";
 import IrtBlueprintPanel from "@/components/common/IrtBlueprintPanel";
 import IrtScaleCard from "@/components/common/IrtScaleCard";
-import MathText, { QuestionImage } from "@/components/common/MathText";
+import MathText, { QuestionImage, OptionContent, hasOptionContent } from "@/components/common/MathText";
+import ImageTips from "@/components/common/ImageTips";
 import TfMultiEditor, { TfLabelsEditor } from "@/components/common/TfMultiEditor";
 import { TfMultiAnswer } from "@/components/common/TfMulti";
 import { tfLabels, parseTfMap } from "@/lib/tf";
@@ -59,6 +60,11 @@ export default function TryoutBuilder() {
   const fileRef = useRef();
   const imgRef = useRef();
   const [imgUploading, setImgUploading] = useState(false);
+  const optImgRef = useRef();
+  const [optTarget, setOptTarget] = useState(null);
+  const [optUploading, setOptUploading] = useState(null);
+  const [compress, setCompress] = useState(() => localStorage.getItem("qimg_compress") !== "0");
+  const toggleCompress = (v) => { setCompress(v); localStorage.setItem("qimg_compress", v ? "1" : "0"); };
   const [selected, setSelected] = useState(new Set());
   const [bulkComp, setBulkComp] = useState("numerasi");
   const [bulkDiff, setBulkDiff] = useState("sedang");
@@ -120,6 +126,15 @@ export default function TryoutBuilder() {
       URL.revokeObjectURL(url);
     } catch { toast.error("Gagal mengunduh template"); }
   };
+  const downloadTemplateZip = async () => {
+    try {
+      const res = await api.get("/admin/questions/template.zip", { responseType: "blob" });
+      const url = URL.createObjectURL(new Blob([res.data], { type: "application/zip" }));
+      const a = document.createElement("a");
+      a.href = url; a.download = "template_soal_bergambar.zip"; a.click();
+      URL.revokeObjectURL(url);
+    } catch { toast.error("Gagal mengunduh template ZIP"); }
+  };
   const downloadTemplateXlsx = async () => {
     try {
       const res = await api.get("/admin/questions/template.xlsx", { responseType: "blob" });
@@ -162,6 +177,26 @@ export default function TryoutBuilder() {
     setEditId(q.id); setOpen(true);
   };
 
+  const setOptImg = (oid, url) => setForm((f) => ({ ...f, options: f.options.map((o) => o.id === oid ? { ...o, image_url: url } : o) }));
+  const pickOptImg = (oid) => { setOptTarget(oid); optImgRef.current?.click(); };
+  const uploadImg = async (file) => {
+    if (file.size > 10 * 1024 * 1024) { toast.error("Ukuran gambar maksimal 10 MB"); return null; }
+    const fd = new FormData();
+    fd.append("file", file);
+    const { data } = await api.post("/questions/upload-image", fd, { params: { compress } });
+    const kb = (n) => `${Math.max(1, Math.round(n / 1024))} KB`;
+    toast.success(data.size < data.original_size ? `Gambar dikompres ${kb(data.original_size)} → ${kb(data.size)}` : `Gambar ditambahkan (${kb(data.size)})`);
+    return data.url;
+  };
+  const onPickOptImage = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || !optTarget) return;
+    setOptUploading(optTarget);
+    try { const url = await uploadImg(file); if (url) setOptImg(optTarget, url); }
+    catch (err) { toast.error(apiError(err)); }
+    finally { setOptUploading(null); }
+  };
   const setOpt = (i, val) => setForm((f) => ({ ...f, options: f.options.map((o, idx) => idx === i ? { ...o, text: val } : o) }));
   const addOpt = () => setForm((f) => ({ ...f, options: [...f.options, { id: `o${f.options.length + 1}`, text: "" }] }));
   const removeOpt = (oid) => setForm((f) => ({ ...f, options: f.options.filter((o) => o.id !== oid), correct: f.correct.filter((c) => c !== oid) }));
@@ -171,8 +206,9 @@ export default function TryoutBuilder() {
     let correct_answers = [];
     let options = [];
     if (form.type === "single" || form.type === "multiple") {
-      options = form.options.filter((o) => o.text.trim());
+      options = form.options.filter(hasOptionContent).map((o) => ({ id: o.id, text: o.text.trim(), image_url: o.image_url || null }));
       correct_answers = form.correct.filter((c) => options.some((o) => o.id === c));
+      if (!form.text.trim() && !form.image_url) return toast.error("Isi teks soal atau tambahkan gambar soal");
       if (options.length < 2) return toast.error("Minimal 2 pilihan jawaban");
       if (correct_answers.length === 0) return toast.error("Tentukan kunci jawaban");
     } else if (form.type === "truefalse") {
@@ -198,14 +234,10 @@ export default function TryoutBuilder() {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
-    if (file.size > 5 * 1024 * 1024) return toast.error("Ukuran gambar maksimal 5 MB");
-    const fd = new FormData();
-    fd.append("file", file);
     setImgUploading(true);
     try {
-      const { data } = await api.post("/questions/upload-image", fd);
-      setForm((f) => ({ ...f, image_url: data.url }));
-      toast.success("Gambar ditambahkan");
+      const url = await uploadImg(file);
+      if (url) setForm((f) => ({ ...f, image_url: url }));
     } catch (err) { toast.error(apiError(err)); }
     finally { setImgUploading(false); }
   };
@@ -224,6 +256,7 @@ export default function TryoutBuilder() {
         <div className="flex items-center gap-2 flex-wrap">
           <Button variant="outline" onClick={downloadTemplate} className="rounded-full hover:bg-[#E6F5F8] hover:text-[#0E7490]" data-testid="download-template"><FileDown className="h-4 w-4" /> Template CSV</Button>
           <Button variant="outline" onClick={downloadTemplateXlsx} className="rounded-full hover:bg-[#E6F5F8] hover:text-[#0E7490]" data-testid="download-template-xlsx"><FileSpreadsheet className="h-4 w-4" /> Template Excel</Button>
+          <Button variant="outline" onClick={downloadTemplateZip} className="rounded-full hover:bg-[#E6F5F8] hover:text-[#0E7490]" data-testid="download-template-zip"><FileArchive className="h-4 w-4" /> Template ZIP Bergambar</Button>
           <Button variant="outline" onClick={() => fileRef.current?.click()} className="rounded-full hover:bg-[#E6F5F8] hover:text-[#0E7490]" disabled={previewing} data-testid="import-questions">{previewing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />} Impor CSV/Excel/ZIP</Button>
           {preview && <ImportPreviewDialog tryoutId={id} preview={preview} onClose={() => setPreview(null)} onImported={() => { refetch(); bumpBlueprint(); }} />}
           <input ref={fileRef} type="file" accept=".csv,.xlsx,.xls,.zip" className="hidden" onChange={onImport} data-testid="import-file" />
@@ -307,8 +340,8 @@ export default function TryoutBuilder() {
                       })
                     ) : (
                       q.options.map((o) => (
-                        <div key={o.id} className={`text-sm flex items-center gap-2 ${q.correct_answers.includes(o.id) ? "text-[#10B981] font-medium" : "text-[#475569]"}`}>
-                          {q.correct_answers.includes(o.id) ? <CheckCircle2 className="h-3.5 w-3.5" /> : <span className="h-3.5 w-3.5 rounded-full border border-[#CBD5E1]" />} <MathText text={o.text} />
+                        <div key={o.id} className={`text-sm flex items-start gap-2 ${q.correct_answers.includes(o.id) ? "text-[#10B981] font-medium" : "text-[#475569]"}`} data-testid={`question-option-${q.id}-${o.id}`}>
+                          {q.correct_answers.includes(o.id) ? <CheckCircle2 className="h-3.5 w-3.5 mt-0.5 shrink-0" /> : <span className="h-3.5 w-3.5 mt-0.5 shrink-0 rounded-full border border-[#CBD5E1]" />} <OptionContent o={o} imgClass="max-h-24" />
                         </div>
                       ))
                     )}
@@ -318,7 +351,7 @@ export default function TryoutBuilder() {
                   </p>
                 </div>
                 <div className="flex gap-1">
-                  <Button variant="ghost" size="icon" onClick={() => openEdit(q)} className="hover:bg-[#E6F5F8] hover:text-[#0E7490]" data-testid={`edit-question-${q.id}`}><Plus className="h-4 w-4 rotate-45" /></Button>
+                  <Button variant="ghost" size="icon" onClick={() => openEdit(q)} className="hover:bg-[#E6F5F8] hover:text-[#0E7490]" data-testid={`edit-question-${q.id}`}><Pencil className="h-4 w-4" /></Button>
                   <ConfirmButton onConfirm={() => del(q.id)} trigger={<Button variant="ghost" size="icon" className="hover:bg-red-50 hover:text-red-600" data-testid={`delete-question-${q.id}`}><Trash2 className="h-4 w-4" /></Button>} />
                 </div>
                 </div>
@@ -378,17 +411,20 @@ export default function TryoutBuilder() {
                 </div>
               ) : (
                 <Button type="button" variant="outline" onClick={() => imgRef.current?.click()} disabled={imgUploading} className="mt-1.5 w-full border-dashed rounded-xl h-16 text-[#475569] hover:bg-[#E6F5F8] hover:text-[#0E7490]" data-testid="question-image-upload">
-                  {imgUploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ImagePlus className="h-4 w-4" />} {imgUploading ? "Mengunggah..." : "Tambah gambar (PNG/JPG/GIF/WEBP/SVG, maks 5 MB)"}
+                  {imgUploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ImagePlus className="h-4 w-4" />} {imgUploading ? "Mengunggah..." : "Tambah gambar (PNG/JPG/GIF/WEBP/SVG, maks 10 MB)"}
                 </Button>
               )}
+              <ImageTips compress={compress} onCompress={toggleCompress} />
             </div>
 
             {(form.type === "single" || form.type === "multiple") && (
               <div>
-                <Label>Pilihan Jawaban <span className="text-[#94A3B8] font-normal">(tandai kunci di kiri)</span></Label>
+                <Label>Pilihan Jawaban <span className="text-[#94A3B8] font-normal">(tandai kunci di kiri · isi teks, gambar, atau keduanya)</span></Label>
+                <input ref={optImgRef} type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml" className="hidden" onChange={onPickOptImage} data-testid="option-image-input" />
                 <div className="mt-2 space-y-2">
                   {form.options.map((o, i) => (
-                    <div key={o.id} className="flex items-center gap-2" data-testid={`opt-row-${o.id}`}>
+                    <div key={o.id} className="rounded-lg border border-[#E2E8F0] p-2" data-testid={`opt-row-${o.id}`}>
+                    <div className="flex items-center gap-2">
                       {form.type === "single" ? (
                         <button type="button" onClick={() => setForm((f) => ({ ...f, correct: [o.id] }))} data-testid={`mark-correct-${o.id}`}
                           className={`h-6 w-6 rounded-full border-2 flex items-center justify-center shrink-0 ${form.correct[0] === o.id ? "border-[#10B981] bg-[#10B981]" : "border-[#CBD5E1]"}`}>
@@ -400,8 +436,18 @@ export default function TryoutBuilder() {
                           {form.correct.includes(o.id) && <CheckCircle2 className="h-4 w-4 text-white" />}
                         </button>
                       )}
-                      <Input value={o.text} onChange={(e) => setOpt(i, e.target.value)} placeholder={`Pilihan ${i + 1}`} data-testid={`opt-input-${o.id}`} />
-                      {form.options.length > 2 && <Button variant="ghost" size="icon" onClick={() => removeOpt(o.id)}><X className="h-4 w-4 text-[#94A3B8]" /></Button>}
+                      <Input value={o.text} onChange={(e) => setOpt(i, e.target.value)} placeholder={o.image_url ? `Pilihan ${i + 1} (teks opsional)` : `Pilihan ${i + 1}`} data-testid={`opt-input-${o.id}`} />
+                      <Button type="button" variant="outline" size="icon" onClick={() => pickOptImg(o.id)} disabled={!!optUploading} title={o.image_url ? "Ganti gambar pilihan" : "Tambah gambar pilihan"} className="shrink-0 hover:bg-[#E6F5F8] hover:text-[#0E7490]" data-testid={`opt-image-upload-${o.id}`}>
+                        {optUploading === o.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <ImagePlus className="h-4 w-4" />}
+                      </Button>
+                      {form.options.length > 2 && <Button variant="ghost" size="icon" onClick={() => removeOpt(o.id)} data-testid={`opt-remove-${o.id}`}><X className="h-4 w-4 text-[#94A3B8]" /></Button>}
+                    </div>
+                    {o.image_url && (
+                      <div className="mt-2 ml-8 flex flex-wrap items-start gap-2">
+                        <QuestionImage src={o.image_url} className="max-h-32 max-w-[240px]" testid={`opt-image-preview-${o.id}`} />
+                        <Button type="button" variant="ghost" size="sm" onClick={() => setOptImg(o.id, null)} className="rounded-full text-red-600 hover:bg-red-50" data-testid={`opt-image-remove-${o.id}`}><X className="h-4 w-4" /> Hapus gambar</Button>
+                      </div>
+                    )}
                     </div>
                   ))}
                 </div>
@@ -440,7 +486,7 @@ export default function TryoutBuilder() {
 
             <ExplanationEditor text={form.explanation} imageUrl={form.explanation_image_url} onChange={(patch) => setForm((f) => ({ ...f, ...patch }))} />
 
-            {(form.text.trim() || form.image_url) && (
+            {(form.text.trim() || form.image_url || form.options.some((o) => o.image_url)) && (
               <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4" data-testid="question-preview">
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-[#94A3B8] mb-2">Pratinjau tampilan siswa</p>
                 <MathText as="div" text={form.text} className="block text-[#0A1128]" />
@@ -450,8 +496,8 @@ export default function TryoutBuilder() {
                 )}
                 {(form.type === "single" || form.type === "multiple") && (
                   <div className="mt-3 space-y-1.5">
-                    {form.options.filter((o) => o.text.trim()).map((o) => (
-                      <div key={o.id} className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-sm"><MathText text={o.text} /></div>
+                    {form.options.filter(hasOptionContent).map((o) => (
+                      <div key={o.id} className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-sm"><OptionContent o={o} imgClass="max-h-32" /></div>
                     ))}
                   </div>
                 )}

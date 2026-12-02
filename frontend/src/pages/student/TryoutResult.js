@@ -3,23 +3,32 @@ import { CheckCircle2, XCircle, ArrowLeft, Trophy, BookLock, BookOpenCheck } fro
 import useFetch from "@/hooks/useFetch";
 import { Loading } from "@/components/common/States";
 import { Button } from "@/components/ui/button";
-import MathText, { QuestionImage } from "@/components/common/MathText";
+import MathText, { QuestionImage, OptionContent } from "@/components/common/MathText";
 import { TfMultiReview } from "@/components/common/TfMulti";
 import { tfLabels } from "@/lib/tf";
 import { formatNilai } from "@/lib/format";
 
 const TYPE_LABEL = { single: "Pilihan Ganda", multiple: "Pilihan Ganda Kompleks", truefalse: "Benar/Salah", truefalse_multi: "Benar/Salah Majemuk", essay: "Esai" };
 
-function answerText(pq) {
+function answerItems(pq) {
   const opts = pq.options || [];
-  const toText = (arr) => arr.map((a) => {
+  const toItems = (arr) => arr.map((a) => {
     const o = opts.find((o) => o.id === a);
-    if (o) return o.text;
-    if (a === "true") return tfLabels(pq)[0];
-    if (a === "false") return tfLabels(pq)[1];
-    return a;
-  }).join(", ");
-  return { student: toText(pq.student_answer || []) || "(kosong)", correct: toText(pq.correct_answers || []) };
+    if (o) return o;
+    if (a === "true") return { text: tfLabels(pq)[0] };
+    if (a === "false") return { text: tfLabels(pq)[1] };
+    return { text: a };
+  });
+  const student = toItems(pq.student_answer || []);
+  return { student: student.length ? student : [{ text: "(kosong)" }], correct: toItems(pq.correct_answers || []) };
+}
+
+function AnswerList({ items, className, testid }) {
+  return (
+    <span className="inline-flex flex-wrap items-start gap-2 align-top" data-testid={testid}>
+      {items.map((o, k) => <OptionContent key={k} o={o} className={className} imgClass="max-h-32" />)}
+    </span>
+  );
 }
 
 export default function TryoutResult() {
@@ -77,7 +86,7 @@ export default function TryoutResult() {
       <h2 className="mt-8 mb-4 font-semibold text-[#0A1128] flex items-center gap-2"><Trophy className="h-5 w-5 text-[#C9A227]" /> Pembahasan Jawaban</h2>
       <div className="space-y-4">
         {(data.per_question || []).map((pq, i) => {
-          const at = answerText(pq);
+          const at = answerItems(pq);
           return (
             <div key={pq.question_id} className="bg-white rounded-xl border border-[#E2E8F0] p-5" data-testid={`review-${i}`}>
               <div className="flex items-start justify-between gap-4">
@@ -93,8 +102,8 @@ export default function TryoutResult() {
               </div>
               {pq.type === "truefalse_multi" ? <TfMultiReview pq={pq} /> : (
               <div className="mt-3 ml-8 grid sm:grid-cols-2 gap-2 text-sm">
-                <div className="rounded-lg bg-[#EFF6F8] px-3 py-2"><span className="text-xs text-[#94A3B8]">Jawaban Anda:</span> <MathText text={at.student} className="text-[#0A1128]" /></div>
-                <div className="rounded-lg bg-[#ECFDF5] px-3 py-2"><span className="text-xs text-[#94A3B8]">Kunci:</span> <MathText text={at.correct} className="text-[#10B981] font-medium" /></div>
+                <div className="rounded-lg bg-[#EFF6F8] px-3 py-2"><span className="text-xs text-[#94A3B8]">Jawaban Anda:</span> <AnswerList items={at.student} className="text-[#0A1128]" testid={`review-student-answer-${i}`} /></div>
+                <div className="rounded-lg bg-[#ECFDF5] px-3 py-2"><span className="text-xs text-[#94A3B8]">Kunci:</span> <AnswerList items={at.correct} className="text-[#10B981] font-medium" testid={`review-correct-answer-${i}`} /></div>
               </div>
               )}
               {(pq.explanation || pq.explanation_image_url) && (

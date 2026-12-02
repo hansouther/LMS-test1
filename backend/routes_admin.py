@@ -624,6 +624,7 @@ def _question_to_row(q: dict) -> dict:
     if t in ("single", "multiple", "truefalse_multi"):
         for i, o in enumerate(opts[:len(_LETTERS)]):
             row[f"option_{_LETTERS[i]}"] = o.get("text", "")
+            row[f"gambar_{_LETTERS[i]}"] = o.get("image_url") or ""
     idx = {o.get("id"): i for i, o in enumerate(opts)}
     if t in ("single", "multiple"):
         row["correct"] = ";".join(_LETTERS[idx[c]].upper() for c in correct if c in idx and idx[c] < len(_LETTERS))
@@ -703,6 +704,8 @@ async def copy_questions(tryout_id: str, body: CopyQuestionsBody, user: dict = D
 @router.put("/questions/{question_id}")
 async def update_question(question_id: str, body: QuestionBody, user: dict = Depends(admin_only)):
     payload = body.model_dump()
+    if not payload.get("order"):
+        payload.pop("order", None)
     dl = (payload.get("difficulty_label") or "").lower()
     payload["difficulty_label"] = dl if dl in irt.DIFFICULTY_LABELS else None
     payload["bidang"] = _clean_text(payload.get("bidang"))
@@ -1103,8 +1106,8 @@ def _row_to_question(row: dict, order: int):
     if t not in ("single", "multiple", "truefalse", "truefalse_multi", "essay"):
         return None, f"Tipe tidak valid: {t!r}"
     text = str(row.get("text") or "").strip()
-    if not text:
-        return None, "Kolom 'text' kosong"
+    if not text and not row.get("gambar"):
+        return None, "Kolom 'text' kosong (isi teks soal atau kolom gambar)"
     try:
         points = int(float(str(row.get("points") or "").strip()))
     except Exception:
@@ -1115,8 +1118,9 @@ def _row_to_question(row: dict, order: int):
     for i, l in enumerate(_LETTERS):
         v = row.get(f"option_{l}")
         v = str(v).strip() if v is not None else ""
-        if v:
-            options.append({"id": f"o{i + 1}", "text": v})
+        img = str(row.get(f"gambar_{l}") or "").strip()
+        if v or img:
+            options.append({"id": f"o{i + 1}", "text": v, "image_url": img if _is_url(img) else None})
     correct_raw = str(row.get("correct") or "").strip()
     if t in ("single", "multiple"):
         for tok in re.split(r"[;,|]", correct_raw):
@@ -1217,17 +1221,18 @@ REQUIRED_COLUMNS = ["type", "text", "option_a", "option_b", "option_c", "option_
                     "correct", "points", "competency", "tingkat"]
 
 
-def _dup_key(text, options=None) -> str:
+def _dup_key(text, options=None, image=None) -> str:
     norm = lambda v: re.sub(r"\s+", " ", str(v or "")).strip().lower()
-    opts = sorted(norm(o.get("text") if isinstance(o, dict) else o) for o in (options or []))
-    return norm(text) + "||" + "|".join(o for o in opts if o)
+    opt = lambda o: norm(o.get("text")) + norm(o.get("image_url")) if isinstance(o, dict) else norm(o)
+    opts = sorted(opt(o) for o in (options or []))
+    return norm(text) + "|" + norm(image) + "||" + "|".join(o for o in opts if o)
 
 
 async def _existing_keys(tryout_id):
     if not tryout_id:
         return set()
-    qs = await db.questions.find({"tryout_id": tryout_id}, {"_id": 0, "text": 1, "options": 1}).to_list(5000)
-    return {_dup_key(q.get("text"), q.get("options")) for q in qs}
+    qs = await db.questions.find({"tryout_id": tryout_id}, {"_id": 0, "text": 1, "options": 1, "image_url": 1}).to_list(5000)
+    return {_dup_key(q.get("text"), q.get("options"), q.get("image_url")) for q in qs}
 
 
 def _missing_columns(rows):
@@ -1238,7 +1243,8 @@ def _missing_columns(rows):
 
 
 _IMG_FIELDS = (("gambar", ("gambar", "image", "image_url"), "gambar soal"),
-               ("gambar_pembahasan", ("gambar_pembahasan", "explanation_image", "explanation_image_url"), "gambar pembahasan"))
+               ("gambar_pembahasan", ("gambar_pembahasan", "explanation_image", "explanation_image_url"), "gambar pembahasan"),
+               *((f"gambar_{l}", (f"gambar_{l}", f"image_{l}", f"option_{l}_image"), f"gambar opsi {l.upper()}") for l in _LETTERS))
 
 
 def _is_url(v: str) -> bool:
@@ -1265,17 +1271,20 @@ def _normalize_rows(rows):
 
 async def _upload_row_images(rows, images, user_id):
     """Unggah gambar dari ZIP & ganti nama file dengan URL. Return {index: [peringatan]}."""
-    warns = {}
+    warns, done = {}, {}
     for i, r in enumerate(rows):
         for key, _, label in _IMG_FIELDS:
             v = r.get(key) or ""
             if not v or _is_url(v):
                 continue
-            hit = images.get(v.split("/")[-1].lower())
+            name = v.split("/")[-1].lower()
+            hit = images.get(name)
             if not hit:
                 continue
             try:
-                r[key] = await save_question_image(hit[0], hit[1], user_id)
+                if name not in done:
+                    done[name] = await save_question_image(hit[0], hit[1], user_id)
+                r[key] = done[name]
             except Exception as e:
                 warns.setdefault(i, []).append(f"{label} {v!r} gagal diunggah ({e})")
     return warns
@@ -1300,7 +1309,7 @@ def _preview_payload(rows, existing, extra_warns=None):
         q, err, warns = _validate_row(r)
         dup = None
         if q:
-            k = _dup_key(q["text"], q["options"])
+            k = _dup_key(q["text"], q["options"], q.get("image_url"))
             if k in existing:
                 dup = "Soal yang sama sudah ada di Try Out ini, akan dilewati"
             elif k in seen:
@@ -1344,7 +1353,7 @@ async def _insert_rows(tryout_id: str, rows):
         if err:
             errors.append(f"Baris {idx + 2}: {err}")
             continue
-        k = _dup_key(q["text"], q["options"])
+        k = _dup_key(q["text"], q["options"], q.get("image_url"))
         if k in existing:
             duplicates.append(f"Baris {idx + 2}: \"{q['text'][:60]}\" sudah ada")
             continue
@@ -1391,10 +1400,10 @@ class IdsBody(BaseModel):
 @router.get("/question-bank/duplicates")
 async def question_duplicates(user: dict = Depends(admin_only)):
     qs = await db.questions.find({}, {"_id": 0, "id": 1, "tryout_id": 1, "type": 1, "text": 1, "options": 1, "order": 1,
-                                       "bidang": 1, "materi": 1, "explanation": 1}).to_list(50000)
+                                       "bidang": 1, "materi": 1, "explanation": 1, "image_url": 1}).to_list(50000)
     groups = {}
     for q in qs:
-        groups.setdefault(_dup_key(q.get("text"), q.get("options")), []).append(q)
+        groups.setdefault(_dup_key(q.get("text"), q.get("options"), q.get("image_url")), []).append(q)
     groups = [g for g in groups.values() if len(g) > 1]
     tids = list({q["tryout_id"] for g in groups for q in g})
     tmap = {t["id"]: t for t in await db.tryouts.find({"id": {"$in": tids}}, {"_id": 0, "id": 1, "title": 1, "kind": 1}).to_list(5000)}
@@ -1428,7 +1437,8 @@ async def import_rows(tryout_id: str, body: RowsBody, user: dict = Depends(admin
 
 
 _TPL_HEADERS = ["type", "text", "option_a", "option_b", "option_c", "option_d", "option_e", "correct", "points",
-                "competency", "tingkat", "bidang", "materi", "pembahasan", "gambar", "gambar_pembahasan", "label_benar", "label_salah"]
+                "competency", "tingkat", "bidang", "materi", "pembahasan", "gambar", "gambar_a", "gambar_b", "gambar_c",
+                "gambar_d", "gambar_e", "gambar_pembahasan", "label_benar", "label_salah"]
 _TPL_SAMPLES = [
     {"type": "single", "text": "Berapa hasil 2+2?", "option_a": "3", "option_b": "4", "option_c": "5", "option_d": "6",
      "correct": "B", "points": 10, "competency": "numerasi", "tingkat": "mudah", "bidang": "Matematika", "materi": "Bilangan",
@@ -1446,6 +1456,14 @@ _TPL_SAMPLES = [
      "points": 10, "competency": "numerasi", "tingkat": "sedang", "bidang": "Matematika", "materi": "Bangun Datar",
      "pembahasan": r"Luas segitiga $= \frac{1}{2} \times alas \times tinggi = \frac{1}{2} \times 6 \times 4 = 12\text{ cm}^2$.",
      "gambar": "segitiga.png", "gambar_pembahasan": "pembahasan_segitiga.png"},
+    {"type": "single", "text": "Manakah bangun yang memiliki 4 sisi sama panjang?", "correct": "B", "points": 10,
+     "competency": "numerasi", "tingkat": "mudah", "bidang": "Matematika", "materi": "Bangun Datar",
+     "pembahasan": "Persegi memiliki 4 sisi sama panjang.", "gambar_a": "opsi_segitiga.png", "gambar_b": "opsi_persegi.png",
+     "gambar_c": "opsi_lingkaran.png", "gambar_d": "opsi_trapesium.png"},
+    {"type": "single", "text": "", "gambar": "soal_full_gambar.png", "option_a": "Segitiga", "gambar_a": "opsi_segitiga.png",
+     "option_b": "Persegi", "gambar_b": "opsi_persegi.png", "option_c": "Lingkaran", "gambar_c": "opsi_lingkaran.png",
+     "correct": "C", "points": 10, "competency": "numerasi", "tingkat": "mudah", "bidang": "Matematika", "materi": "Bangun Datar",
+     "pembahasan": "Bangun pada gambar soal adalah lingkaran."},
     {"type": "multiple", "text": "Pilih bilangan genap", "option_a": "2", "option_b": "3", "option_c": "4", "option_d": "5",
      "correct": "A;C", "points": 10, "competency": "numerasi", "tingkat": "sedang", "bidang": "Matematika", "materi": "Bilangan",
      "pembahasan": "Bilangan genap habis dibagi 2: yaitu 2 dan 4."},
@@ -1474,7 +1492,54 @@ async def questions_template(user: dict = Depends(admin_only)):
 
 @router.get("/questions/template.xlsx")
 async def questions_template_xlsx(user: dict = Depends(admin_only)):
-    """Template Excel untuk pembuatan soal skala besar (banyak soal sekaligus)."""
+    return Response(content=_template_xlsx_bytes(),
+                    media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": "attachment; filename=template_soal.xlsx"})
+
+
+def _sample_image(kind: str, label: str) -> bytes:
+    from PIL import Image, ImageDraw
+    img = Image.new("RGB", (800, 500), "white")
+    d = ImageDraw.Draw(img)
+    c = (14, 116, 144)
+    if kind == "segitiga":
+        d.polygon([(400, 60), (150, 420), (650, 420)], outline=c, width=8)
+    elif kind == "persegi":
+        d.rectangle([220, 70, 580, 430], outline=c, width=8)
+    elif kind == "lingkaran":
+        d.ellipse([220, 70, 580, 430], outline=c, width=8)
+    else:
+        d.polygon([(280, 90), (520, 90), (680, 420), (120, 420)], outline=c, width=8)
+    d.text((20, 470), label, fill=(71, 85, 105))
+    out = io.BytesIO()
+    img.save(out, "PNG")
+    return out.getvalue()
+
+
+@router.get("/questions/template.zip")
+async def questions_template_zip(user: dict = Depends(admin_only)):
+    files = {"segitiga.png": ("segitiga", "Segitiga alas 6 cm, tinggi 4 cm"),
+             "pembahasan_segitiga.png": ("segitiga", "L = 1/2 x 6 x 4 = 12 cm2"),
+             "soal_full_gambar.png": ("lingkaran", "Bangun apakah ini?"),
+             "opsi_segitiga.png": ("segitiga", "A"), "opsi_persegi.png": ("persegi", "B"),
+             "opsi_lingkaran.png": ("lingkaran", "C"), "opsi_trapesium.png": ("trapesium", "D")}
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("template_soal.xlsx", _template_xlsx_bytes())
+        for name, (kind, label) in files.items():
+            zf.writestr(f"gambar/{name}", _sample_image(kind, label))
+        zf.writestr("BACA_SAYA.txt", "1. Isi template_soal.xlsx (1 baris = 1 soal).\r\n"
+                    "2. Taruh semua gambar di dalam ZIP ini (boleh di folder 'gambar').\r\n"
+                    "3. Tulis NAMA FILE gambar di kolom gambar / gambar_a..gambar_e / gambar_pembahasan.\r\n"
+                    "4. Kompres lagi folder ini menjadi .zip lalu klik 'Impor CSV/Excel/ZIP'.\r\n"
+                    "Rekomendasi gambar: PNG untuk diagram/tulisan/rumus, JPG untuk foto. Lebar 800-1600 px.\r\n"
+                    "Sistem otomatis mengecilkan file (format WEBP) tanpa mengurangi kejernihan.\r\n")
+    return Response(content=buf.getvalue(), media_type="application/zip",
+                    headers={"Content-Disposition": "attachment; filename=template_soal_bergambar.zip"})
+
+
+def _template_xlsx_bytes() -> bytes:
+    from openpyxl.worksheet.datavalidation import DataValidation
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "Soal"
@@ -1489,6 +1554,13 @@ async def questions_template_xlsx(user: dict = Depends(admin_only)):
     for col in ws.columns:
         width = max((len(str(c.value)) if c.value is not None else 0) for c in col) + 2
         ws.column_dimensions[col[0].column_letter].width = min(max(width, 10), 48)
+    ws.freeze_panes = "C2"
+    for col_name, choices in (("type", "single,multiple,truefalse,truefalse_multi,essay"),
+                              ("competency", "numerasi,literasi,umum"), ("tingkat", "mudah,sedang,sulit")):
+        letter = openpyxl.utils.get_column_letter(_TPL_HEADERS.index(col_name) + 1)
+        dv = DataValidation(type="list", formula1=f'"{choices}"', allow_blank=True)
+        ws.add_data_validation(dv)
+        dv.add(f"{letter}2:{letter}2000")
 
     info = wb.create_sheet("Petunjuk")
     guide = [
@@ -1512,7 +1584,12 @@ async def questions_template_xlsx(user: dict = Depends(admin_only)):
         ["materi", "OPSIONAL. Materi / topik soal (mis. Pecahan, Aljabar). Dipakai untuk filter Bank Soal."],
         ["gambar_pembahasan", "OPSIONAL. Nama file gambar untuk pembahasan (mis. pembahasan_segitiga.png) di dalam ZIP yang sama, atau link https://..."],
         ["pembahasan", "OPSIONAL. Penjelasan lengkap jawaban, tampil ke siswa jika admin membuka pembahasan. Mendukung rumus $...$."],
-        ["gambar", "OPSIONAL. Isi nama file gambar (mis. segitiga.png) lalu unggah ZIP berisi file Excel ini + semua gambarnya. Bisa juga diisi link https://... Kosongkan bila soal tanpa gambar."],
+        ["gambar", "OPSIONAL. Isi nama file gambar (mis. segitiga.png) lalu unggah ZIP berisi file Excel ini + semua gambarnya. Bisa juga diisi link https://... Kosongkan bila soal tanpa gambar. Jika gambar diisi, kolom text boleh kosong (soal full gambar)."],
+        ["gambar_a..gambar_e", "OPSIONAL. Gambar untuk pilihan jawaban A-E (mis. opsi_a.png). Pilihan boleh berisi teks saja, gambar saja (option_x kosong), atau teks + gambar. Kunci tetap ditulis huruf A-E."],
+        [""],
+        ["TIPS GAMBAR (HD tapi kecil)", "Diagram, grafik, tulisan, rumus, tabel -> PNG. Foto -> JPG. Lebar ideal 800-1600 px (jangan lebih). Maks 10 MB per file."],
+        ["Kompres otomatis", "Sistem otomatis mengubah gambar ke format WEBP (maks 1600 px, kualitas 85): tetap jernih, ukuran biasanya 70-90% lebih kecil."],
+        ["Template ZIP", "Unduh 'Template ZIP Bergambar' di halaman Kelola Bank Soal untuk contoh lengkap Excel + gambar siap pakai."],
         [""],
         ["Rumus Matematika (LaTeX)", "Tulis rumus di antara tanda $...$ (sebaris) atau $$...$$ (baris sendiri). Berlaku di kolom text & option."],
         ["Contoh pecahan", r"$\frac{a}{b}$"],
@@ -1532,12 +1609,7 @@ async def questions_template_xlsx(user: dict = Depends(admin_only)):
 
     buf = io.BytesIO()
     wb.save(buf)
-    buf.seek(0)
-    return Response(
-        content=buf.getvalue(),
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": "attachment; filename=template_soal.xlsx"},
-    )
+    return buf.getvalue()
 
 
 # ---------- Bulk Import Course Materials (ZIP) ----------
